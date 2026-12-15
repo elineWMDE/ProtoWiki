@@ -133,12 +133,19 @@ export interface WikidataItemView {
   item: WikidataItem
   /** Labels of the item, its properties and the items its statements refer to. */
   labels: Record<string, string>
+  /** True when the item shows local edits (see `src/utils/wikidata/edits.ts`). */
+  edited?: boolean
 }
 
 export interface WikidataSearchResult {
   id: string
   label: string
   description: string
+}
+
+export interface WikidataPropertySearchResult extends WikidataSearchResult {
+  /** The property's data type, like `wikibase-item`, `time` or `external-id`. */
+  dataType: string
 }
 
 export class WikidataApiError extends Error {

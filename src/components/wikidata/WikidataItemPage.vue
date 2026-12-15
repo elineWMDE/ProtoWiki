@@ -11,8 +11,15 @@
  *     <WikidataItemPage item="Q42" />
  *   </ChromeWrapper>
  */
-import { computed, inject, ref, watch } from 'vue'
-import { CdxButton, CdxIcon, CdxMessage, CdxProgressBar } from '@wikimedia/codex'
+import { computed, inject, provide, ref, toRef, watch } from 'vue'
+import {
+  CdxButton,
+  CdxIcon,
+  CdxMenu,
+  CdxMessage,
+  CdxProgressBar,
+  type MenuItemData,
+} from '@wikimedia/codex'
 import { cdxIconEllipsis, cdxIconStar, cdxIconUnStar } from '@wikimedia/codex-icons'
 
 import { useWikidataItem } from '@/composables/useWikidataItem'
@@ -21,13 +28,18 @@ import {
   fetchWikidataFormatterUrls,
   fetchWikidataPropertyOrder,
   formatWikidataSnak,
+  readWikidataLocalEdits,
   sortWikidataProperties,
+  type WikidataItem,
   type WikidataMode,
+  type WikidataStatement,
 } from '@/utils/wikidata'
 
+import WikidataNewStatement from './WikidataNewStatement.vue'
 import WikidataSitelinks from './WikidataSitelinks.vue'
 import WikidataStatementGroup from './WikidataStatementGroup.vue'
 import WikidataTermbox from './WikidataTermbox.vue'
+import { WIKIDATA_PAGE } from './wikidataPage'
 
 const props = withDefaults(
   defineProps<{
@@ -39,8 +51,13 @@ const props = withDefaults(
     mode?: WikidataMode
     /** Local skin override; defaults to the surrounding `ChromeWrapper`'s. */
     skin?: Skin
+    /**
+     * Show Wikidata's edit links. Edits are kept in this browser tab only
+     * (`sessionStorage`, surviving reloads) and never sent to Wikidata.
+     */
+    editable?: boolean
   }>(),
-  { lang: 'en', mode: undefined, skin: undefined },
+  { lang: 'en', mode: undefined, skin: undefined, editable: true },
 )
 
 const emit = defineEmits<{
@@ -51,11 +68,63 @@ const emit = defineEmits<{
 const inheritedSkin = inject(PROTOWIKI_CHROME_SKIN, null)
 const skin = computed<Skin>(() => props.skin ?? inheritedSkin?.value ?? globalSkin.value)
 
-const { view, loading, error, source } = useWikidataItem(() => props.item, {
+const { view, loading, error, source, saveEdit, discardEdits } = useWikidataItem(() => props.item, {
   lang: () => props.lang,
   mode: () => props.mode,
   allRanks: true,
+  localEdits: true,
 })
+
+async function saveItem(
+  change: (item: WikidataItem) => void,
+  options: { summary: string; labels?: Record<string, string> },
+) {
+  await saveEdit(change, options)
+}
+
+async function saveStatements(
+  propertyId: string,
+  next: WikidataStatement[],
+  options: { summary: string; labels?: Record<string, string> },
+) {
+  await saveEdit((item) => {
+    if (next.length) item.statements[propertyId] = next
+    else delete item.statements[propertyId]
+  }, options)
+}
+
+provide(WIKIDATA_PAGE, {
+  itemId: computed(() => view.value?.id ?? props.item.toUpperCase()),
+  item: computed(() => view.value?.item ?? null),
+  lang: toRef(props, 'lang'),
+  mode: toRef(props, 'mode'),
+  labels: computed(() => view.value?.labels ?? {}),
+  editable: toRef(props, 'editable'),
+  saveItem,
+  saveStatements,
+})
+
+/** The "…" (Tools) menu: here, a way to drop this tab's local edits. */
+const toolsOpen = ref(false)
+const editCount = computed(() => {
+  // Re-read when the view changes (after each edit).
+  void view.value
+  return readWikidataLocalEdits(props.item)?.log.length ?? 0
+})
+const toolsItems = computed<MenuItemData[]>(() => [
+  {
+    value: 'discard',
+    label: 'Discard local edits',
+    description: editCount.value
+      ? `${editCount.value} edit${editCount.value === 1 ? '' : 's'}, kept in this tab only`
+      : 'No local edits',
+    disabled: !editCount.value,
+  },
+])
+function onTool(value: string | number | null) {
+  if (value === 'discard') void discardEdits()
+  toolsOpen.value = false
+}
 
 watch([loading, source], () => {
   if (!loading.value) emit('loaded', source.value)
@@ -94,12 +163,10 @@ const formatterUrls = ref<Record<string, string>>({})
 watch(
   () => identifiers.value.map((group) => group.propertyId).join('|'),
   async (joined) => {
-    formatterUrls.value = {}
     if (!joined) return
     try {
-      formatterUrls.value = await fetchWikidataFormatterUrls(joined.split('|'), {
-        mode: props.mode,
-      })
+      const found = await fetchWikidataFormatterUrls(joined.split('|'), { mode: props.mode })
+      formatterUrls.value = { ...formatterUrls.value, ...found }
     } catch {
       // Identifiers stay plain text.
     }
@@ -144,9 +211,24 @@ const watched = ref(false)
           <div class="wikidata-item-page__tabs">
             <a href="#" class="wikidata-item-page__tab is-active" @click.prevent>Read</a>
             <a href="#" class="wikidata-item-page__tab" @click.prevent>View history</a>
-            <CdxButton weight="quiet" aria-label="Tools" class="wikidata-item-page__more">
-              <CdxIcon :icon="cdxIconEllipsis" />
-            </CdxButton>
+            <div class="wikidata-item-page__tools">
+              <CdxButton
+                weight="quiet"
+                aria-label="Tools"
+                class="wikidata-item-page__more"
+                :aria-expanded="toolsOpen"
+                @click="toolsOpen = !toolsOpen"
+              >
+                <CdxIcon :icon="cdxIconEllipsis" />
+              </CdxButton>
+              <CdxMenu
+                v-model:expanded="toolsOpen"
+                :selected="null"
+                :menu-items="toolsItems"
+                class="wikidata-item-page__tools-menu"
+                @update:selected="onTool"
+              />
+            </div>
           </div>
         </nav>
       </header>
@@ -179,6 +261,7 @@ const watched = ref(false)
           :lang="props.lang"
           :mode="props.mode"
         />
+        <WikidataNewStatement v-if="props.editable" :skin="skin" />
 
         <template v-if="linkedIdentifiers.length">
           <h2 id="identifiers" class="wikidata-item-page__section-heading">Identifiers</h2>
@@ -190,6 +273,7 @@ const watched = ref(false)
             :lang="props.lang"
             :mode="props.mode"
           />
+          <WikidataNewStatement v-if="props.editable" :skin="skin" />
         </template>
       </template>
     </div>
@@ -327,5 +411,15 @@ const watched = ref(false)
 
 .wikidata-item-page[data-skin='mobile'] .wikidata-item-page__section-heading {
   padding-left: 0;
+}
+.wikidata-item-page__tools {
+  position: relative;
+}
+
+.wikidata-item-page__tools-menu {
+  right: 0;
+  left: auto;
+  width: max-content;
+  min-width: 220px;
 }
 </style>

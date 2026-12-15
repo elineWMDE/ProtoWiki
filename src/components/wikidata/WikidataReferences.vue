@@ -4,7 +4,7 @@
  * need. Desktop: Wikibase's triangle toggler. Mobile: a Codex accordion, as in
  * Wikidata's mobile statement view.
  */
-import { computed, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { CdxAccordion, CdxIcon, CdxProgressIndicator } from '@wikimedia/codex'
 import { cdxIconNext } from '@wikimedia/codex-icons'
 
@@ -16,6 +16,7 @@ import {
 } from '@/utils/wikidata'
 
 import WikidataValue from './WikidataValue.vue'
+import { WIKIDATA_PAGE } from './wikidataPage'
 
 const props = defineProps<{
   statement: WikidataStatement
@@ -23,6 +24,8 @@ const props = defineProps<{
   lang: string
   mode?: WikidataMode
 }>()
+
+const page = inject(WIKIDATA_PAGE, null)
 
 const count = computed(() => props.statement.references?.length ?? 0)
 const label = computed(() => `${count.value} reference${count.value === 1 ? '' : 's'}`)
@@ -40,6 +43,7 @@ async function load(): Promise<void> {
     references.value = await fetchWikidataReferences(props.statement, {
       lang: props.lang,
       mode: props.mode,
+      extraLabels: page?.labels.value,
     })
   } catch {
     failed.value = true
@@ -47,6 +51,15 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
+
+// After an edit, load the references again (if they're open).
+watch(
+  () => JSON.stringify(props.statement.references),
+  () => {
+    references.value = null
+    if (open.value) void load()
+  },
+)
 
 function toggle(): void {
   open.value = !open.value

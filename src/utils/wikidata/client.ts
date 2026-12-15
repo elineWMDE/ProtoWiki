@@ -5,6 +5,7 @@ import {
   WikidataApiError,
   type WikidataItem,
   type WikidataMode,
+  type WikidataPropertySearchResult,
   type WikidataRequestOptions,
   type WikidataSearchResult,
   type WikidataSource,
@@ -343,23 +344,15 @@ export async function searchWikidataItems(
   const limit = options.limit ?? 7
   const mode = resolveWikidataMode(options.mode)
 
-  const searchFixtures = (): WikidataSearchResult[] => {
-    const needle = trimmed.toLowerCase()
-    return listWikidataFixtures()
-      .map((fixture) => ({
-        id: fixture.entity.id,
-        label:
-          fixture.labels[lang]?.[fixture.entity.id] ??
-          pickLanguage(fixture.entity.labels, lang) ??
-          fixture.entity.id,
-        description: pickLanguage(fixture.entity.descriptions, lang) ?? '',
-      }))
-      .filter(
-        (result) =>
-          result.label.toLowerCase().includes(needle) || result.id.toLowerCase() === needle,
-      )
-      .slice(0, limit)
-  }
+  const searchFixtures = (): WikidataSearchResult[] =>
+    searchFixtureLabels(trimmed, 'Q', lang, limit).map(({ id, label }) => {
+      const entity = getWikidataFixture(id)?.entity
+      return {
+        id,
+        label,
+        description: (entity && pickLanguage(entity.descriptions, lang)) ?? '',
+      }
+    })
 
   if (mode === 'mock') return { results: searchFixtures(), source: 'mock' }
 
@@ -383,6 +376,109 @@ export async function searchWikidataItems(
         id: hit.id,
         label: hit.label ?? hit.id,
         description: hit.description ?? '',
+      })),
+      source,
+    }
+  } catch (err) {
+    if (mode === 'auto' && canFallBack(err)) return { results: searchFixtures(), source: 'mock' }
+    throw err
+  }
+}
+
+/**
+ * Entities in the offline samples whose label matches, for search in mock
+ * mode: the sampled items themselves and everything their statements name.
+ */
+function searchFixtureLabels(
+  query: string,
+  prefix: 'Q' | 'P',
+  lang: string,
+  limit: number,
+): { id: string; label: string }[] {
+  const needle = query.trim().toLowerCase()
+  const found = new Map<string, string>()
+  for (const fixture of listWikidataFixtures()) {
+    const own = pickLanguage(fixture.entity.labels, lang)
+    if (own) found.set(fixture.entity.id, own)
+    for (const [id, label] of Object.entries({ ...fixture.labels.en, ...fixture.labels[lang] })) {
+      if (!found.has(id)) found.set(id, label)
+    }
+  }
+  const matches = [...found]
+    .filter(([id]) => id.startsWith(prefix))
+    .filter(([id, label]) => label.toLowerCase().includes(needle) || id.toLowerCase() === needle)
+    .map(([id, label]) => ({ id, label }))
+  // Labels that start with the query first, as Wikidata's search does.
+  matches.sort(
+    (a, b) =>
+      Number(!a.label.toLowerCase().startsWith(needle)) -
+        Number(!b.label.toLowerCase().startsWith(needle)) || a.label.length - b.label.length,
+  )
+  return matches.slice(0, limit)
+}
+
+/** Data types of the properties used in the offline samples (main values, qualifiers, references). */
+function fixtureDataTypes(): Map<string, string> {
+  const types = new Map<string, string>()
+  for (const fixture of listWikidataFixtures()) {
+    for (const statement of Object.values(fixture.entity.statements).flat()) {
+      for (const snak of [
+        statement,
+        ...(statement.qualifiers ?? []),
+        ...(statement.references ?? []).flatMap((reference) => reference.parts),
+      ]) {
+        types.set(snak.property.id, snak.property.data_type)
+      }
+    }
+  }
+  return types
+}
+
+/**
+ * Properties whose label or alias matches `query` (`wbsearchentities` with
+ * `type=property`), with their data types, for "add statement" and
+ * "add qualifier" lookups.
+ */
+export async function searchWikidataProperties(
+  query: string,
+  options: WikidataRequestOptions & { limit?: number } = {},
+): Promise<{ results: WikidataPropertySearchResult[]; source: WikidataSource }> {
+  const trimmed = query.trim()
+  if (!trimmed) return { results: [], source: 'cache' }
+  const lang = options.lang ?? 'en'
+  const limit = options.limit ?? 7
+  const mode = resolveWikidataMode(options.mode)
+
+  const searchFixtures = (): WikidataPropertySearchResult[] => {
+    const types = fixtureDataTypes()
+    return searchFixtureLabels(trimmed, 'P', lang, limit)
+      .filter(({ id }) => types.has(id))
+      .map(({ id, label }) => ({ id, label, description: '', dataType: types.get(id)! }))
+  }
+
+  if (mode === 'mock') return { results: searchFixtures(), source: 'mock' }
+
+  const url = new URL(ACTION_BASE)
+  url.searchParams.set('action', 'wbsearchentities')
+  url.searchParams.set('search', trimmed)
+  url.searchParams.set('language', lang)
+  url.searchParams.set('uselang', lang)
+  url.searchParams.set('type', 'property')
+  url.searchParams.set('limit', String(limit))
+  url.searchParams.set('format', 'json')
+  url.searchParams.set('formatversion', '2')
+  url.searchParams.set('origin', '*')
+
+  try {
+    const { data, source } = await cachedGet<{
+      search?: { id: string; label?: string; description?: string; datatype?: string }[]
+    }>(url.toString(), 'wikidata-search', options.signal)
+    return {
+      results: (data.search ?? []).map((hit) => ({
+        id: hit.id,
+        label: hit.label ?? hit.id,
+        description: hit.description ?? '',
+        dataType: hit.datatype ?? 'string',
       })),
       source,
     }

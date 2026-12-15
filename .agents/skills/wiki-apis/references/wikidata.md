@@ -58,5 +58,8 @@ Cache answers, and keep offline samples for anything shown in user tests.
 backoff, offline samples, property order, formatter URLs) and
 `src/composables/useWikidataItem.ts` gives a display-ready item.
 `src/components/wikidata/WikidataItemPage.vue` draws a realistic item page
-(desktop and mobile), and `WikidataLogo.vue` brands the header. See the
+(desktop and mobile) with Wikidata's editing, kept in `sessionStorage` and
+never sent (`src/utils/wikidata/edits.ts`), and `WikidataLogo.vue` brands the
+header. Property search for editing uses `wbsearchentities` with
+`type=property`, which also returns each property's `datatype`. See the
 README's "Using Wikidata" section and the `example-wikidata-item` route.

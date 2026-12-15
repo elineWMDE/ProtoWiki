@@ -31,6 +31,11 @@ export interface WikidataItemViewOptions extends WikidataRequestOptions {
    * `false`: only the best ones (preferred if any, else normal; never deprecated).
    */
   allRanks?: boolean
+  /**
+   * Labels already known (for example from a lookup while editing), used when
+   * Wikidata or the offline sample has none: `{ Q5: 'human' }`.
+   */
+  extraLabels?: Record<string, string>
 }
 
 const ENTITY_URI = /^https?:\/\/www\.wikidata\.org\/entity\/([QPL]\d+)$/
@@ -244,15 +249,24 @@ export function formatWikidataSnaks(
  */
 export async function fetchWikidataReferences(
   statement: Pick<WikidataStatement, 'references'>,
-  options: WikidataRequestOptions = {},
+  options: WikidataRequestOptions & { extraLabels?: Record<string, string> } = {},
 ): Promise<WikidataDisplaySnak[][]> {
   const lang = options.lang ?? 'en'
   const ids = new Set<string>()
   for (const reference of statement.references ?? []) snakIds(reference.parts, ids)
   const { labels } = await fetchWikidataLabels([...ids], { ...options, lang })
+  fillMissingLabels(labels, options.extraLabels)
   return (statement.references ?? []).map((reference) =>
     formatWikidataSnaks(reference.parts, labels, lang),
   )
+}
+
+/** Use known labels for IDs that came back without one (the label is then the ID itself). */
+function fillMissingLabels(labels: Record<string, string>, extra?: Record<string, string>): void {
+  if (!extra) return
+  for (const [id, label] of Object.entries(extra)) {
+    if (!labels[id] || labels[id] === id) labels[id] = label
+  }
 }
 
 /** Turn an item into display-ready text, fetching the labels its statements need. */
@@ -272,6 +286,7 @@ export async function buildWikidataItemView(
     [item.id, ...referencedIds(propertyIds, shown)],
     { ...options, lang },
   )
+  fillMissingLabels(labels, options.extraLabels)
 
   const statements: WikidataDisplayStatement[] = propertyIds.map((propertyId) => {
     const list = pick(item.statements[propertyId])

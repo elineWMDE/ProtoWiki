@@ -1,8 +1,13 @@
 import { onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
 
 import {
-  fetchWikidataItemView,
+  applyWikidataLocalEdit,
+  buildWikidataItemView,
+  discardWikidataLocalEdits,
+  fetchWikidataItem,
+  readWikidataLocalEdits,
   WikidataApiError,
+  type WikidataItem,
   type WikidataItemView,
   type WikidataItemViewOptions,
   type WikidataMode,
@@ -11,10 +16,22 @@ import {
 
 export interface UseWikidataItemOptions extends Omit<
   WikidataItemViewOptions,
-  'signal' | 'lang' | 'mode'
+  'signal' | 'lang' | 'mode' | 'extraLabels'
 > {
   lang?: MaybeRefOrGetter<string>
   mode?: MaybeRefOrGetter<WikidataMode>
+  /**
+   * Show this tab's local edits of the item (see `saveEdit`). They are kept in
+   * `sessionStorage` and never sent to Wikidata. Default `false`.
+   */
+  localEdits?: boolean
+}
+
+export interface WikidataEditOptions {
+  /** What changed, like "Changed date of birth"; kept in the local edit log. */
+  summary: string
+  /** Labels of items or properties picked while editing: `{ Q5: 'human' }`. */
+  labels?: Record<string, string>
 }
 
 /**
@@ -34,6 +51,10 @@ export function useWikidataItem(
   error: Ref<string | null>
   source: Ref<WikidataSource | null>
   reload: () => void
+  /** Change the item locally (with `localEdits`): `change` edits a copy in place. */
+  saveEdit: (change: (item: WikidataItem) => void, options: WikidataEditOptions) => Promise<void>
+  /** Forget this item's local edits and show Wikidata's data again. */
+  discardEdits: () => Promise<void>
 } {
   const view = ref<WikidataItemView | null>(null)
   const loading = ref(false)
@@ -41,6 +62,8 @@ export function useWikidataItem(
   const source = ref<WikidataSource | null>(null)
 
   let abortController: AbortController | null = null
+  /** The item as Wikidata (or the sample) has it, before local edits. */
+  let base: WikidataItem | null = null
 
   async function load(): Promise<void> {
     abortController?.abort()
@@ -59,14 +82,21 @@ export function useWikidataItem(
     error.value = null
 
     try {
-      const result = await fetchWikidataItemView(itemId, {
+      const lang = toValue(options.lang) ?? 'en'
+      const mode = toValue(options.mode)
+      const { item, source: itemSource } = await fetchWikidataItem(itemId, { mode, signal })
+      base = item
+      const local = options.localEdits ? readWikidataLocalEdits(item.id) : null
+      const result = await buildWikidataItemView(local?.item ?? item, itemSource, {
         properties: options.properties,
         allRanks: options.allRanks,
-        lang: toValue(options.lang) ?? 'en',
-        mode: toValue(options.mode),
+        lang,
+        mode,
         signal,
+        extraLabels: { ...local?.labels.en, ...local?.labels[lang] },
       })
       if (signal.aborted) return
+      result.edited = !!local
       view.value = result
       source.value = result.source
     } catch (err) {
@@ -84,5 +114,24 @@ export function useWikidataItem(
   })
   onScopeDispose(() => abortController?.abort())
 
-  return { view, loading, error, source, reload: () => void load() }
+  async function saveEdit(
+    change: (item: WikidataItem) => void,
+    editOptions: WikidataEditOptions,
+  ): Promise<void> {
+    if (!base) return
+    applyWikidataLocalEdit(base, change, {
+      summary: editOptions.summary,
+      lang: toValue(options.lang) ?? 'en',
+      labels: editOptions.labels,
+    })
+    await load()
+  }
+
+  async function discardEdits(): Promise<void> {
+    if (!base) return
+    discardWikidataLocalEdits(base.id)
+    await load()
+  }
+
+  return { view, loading, error, source, reload: () => void load(), saveEdit, discardEdits }
 }
