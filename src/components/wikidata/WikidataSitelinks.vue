@@ -77,24 +77,25 @@ function entries(count: number): string {
 </template>
 
 <style scoped>
+/* Floated 30em boxes, 2em apart, as on Wikidata, so short groups fill the gaps beside long ones. */
 .wikidata-sitelinks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--spacing-150);
+  display: flow-root;
 }
 
 .wikidata-sitelinks__group {
-  box-sizing: border-box;
-  width: 480px;
-  max-width: 100%;
-  margin-bottom: var(--spacing-200);
-  padding-bottom: 10px;
+  float: left;
+  box-sizing: content-box;
+  width: 30em;
+  max-width: calc(100% - 2px);
+  margin: 0 2em 2em 0;
+  padding-bottom: 0.6em;
   border: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
 }
 
 .wikidata-sitelinks--mobile .wikidata-sitelinks__group {
-  width: 100%;
-  margin-bottom: var(--spacing-100);
+  float: none;
+  width: auto;
+  margin: 0 0 var(--spacing-100);
 }
 
 .wikidata-sitelinks__heading {

@@ -127,73 +127,78 @@ const watched = ref(false)
 
 <template>
   <article class="wikidata-item-page" :data-skin="skin">
-    <!-- Header -->
-    <header v-if="skin === 'desktop'" class="wikidata-item-page__header">
-      <h1 class="wikidata-item-page__title">
-        <span class="wikidata-item-page__label">{{ view?.label ?? props.item }}</span>
+    <div class="wikidata-item-page__main">
+      <!-- Header -->
+      <header v-if="skin === 'desktop'" class="wikidata-item-page__header">
+        <h1 class="wikidata-item-page__title">
+          <span v-if="view" class="wikidata-item-page__label">{{ view.label }}</span>
+          <span class="wikidata-item-page__id">({{ props.item }})</span>
+        </h1>
+        <nav class="wikidata-item-page__toolbar" aria-label="Page tools">
+          <div class="wikidata-item-page__tabs">
+            <a href="#" class="wikidata-item-page__tab is-active" aria-current="page" @click.prevent
+              >Item</a
+            >
+            <a href="#" class="wikidata-item-page__tab" @click.prevent>Discussion</a>
+          </div>
+          <div class="wikidata-item-page__tabs">
+            <a href="#" class="wikidata-item-page__tab is-active" @click.prevent>Read</a>
+            <a href="#" class="wikidata-item-page__tab" @click.prevent>View history</a>
+            <CdxButton weight="quiet" aria-label="Tools" class="wikidata-item-page__more">
+              <CdxIcon :icon="cdxIconEllipsis" />
+            </CdxButton>
+          </div>
+        </nav>
+      </header>
+      <header v-else class="wikidata-item-page__header wikidata-item-page__header--mobile">
         <span class="wikidata-item-page__id">({{ props.item }})</span>
-      </h1>
-      <nav class="wikidata-item-page__toolbar" aria-label="Page tools">
-        <div class="wikidata-item-page__tabs">
-          <a href="#" class="wikidata-item-page__tab is-active" aria-current="page" @click.prevent
-            >Item</a
+        <div class="wikidata-item-page__mobile-actions">
+          <CdxButton
+            weight="quiet"
+            :aria-label="watched ? 'Unwatch' : 'Watch'"
+            :aria-pressed="watched"
+            @click="watched = !watched"
           >
-          <a href="#" class="wikidata-item-page__tab" @click.prevent>Discussion</a>
-        </div>
-        <div class="wikidata-item-page__tabs">
-          <a href="#" class="wikidata-item-page__tab is-active" @click.prevent>Read</a>
-          <a href="#" class="wikidata-item-page__tab" @click.prevent>View history</a>
-          <CdxButton weight="quiet" aria-label="Tools" class="wikidata-item-page__more">
-            <CdxIcon :icon="cdxIconEllipsis" />
+            <CdxIcon :icon="watched ? cdxIconUnStar : cdxIconStar" />
           </CdxButton>
         </div>
-      </nav>
-    </header>
-    <header v-else class="wikidata-item-page__header wikidata-item-page__header--mobile">
-      <span class="wikidata-item-page__id">({{ props.item }})</span>
-      <div class="wikidata-item-page__mobile-actions">
-        <CdxButton
-          weight="quiet"
-          :aria-label="watched ? 'Unwatch' : 'Watch'"
-          :aria-pressed="watched"
-          @click="watched = !watched"
-        >
-          <CdxIcon :icon="watched ? cdxIconUnStar : cdxIconStar" />
-        </CdxButton>
-      </div>
-    </header>
+      </header>
 
-    <CdxProgressBar v-if="loading && !view" inline aria-label="Loading the item" />
-    <CdxMessage v-if="error" type="error">{{ error }}</CdxMessage>
+      <CdxProgressBar v-if="loading && !view" inline aria-label="Loading the item" />
+      <CdxMessage v-if="error" type="error">{{ error }}</CdxMessage>
 
-    <template v-if="view">
-      <WikidataTermbox :item="view.item" :lang="props.lang" :skin="skin" />
+      <template v-if="view">
+        <WikidataTermbox :item="view.item" :lang="props.lang" :skin="skin" />
 
-      <h2 id="claims" class="wikidata-item-page__section-heading">Statements</h2>
-      <WikidataStatementGroup
-        v-for="group in statements"
-        :key="group.propertyId"
-        :group="group"
-        :skin="skin"
-        :lang="props.lang"
-        :mode="props.mode"
-      />
-
-      <template v-if="linkedIdentifiers.length">
-        <h2 id="identifiers" class="wikidata-item-page__section-heading">Identifiers</h2>
+        <h2 id="claims" class="wikidata-item-page__section-heading">Statements</h2>
         <WikidataStatementGroup
-          v-for="group in linkedIdentifiers"
+          v-for="group in statements"
           :key="group.propertyId"
           :group="group"
           :skin="skin"
           :lang="props.lang"
           :mode="props.mode"
         />
-      </template>
 
+        <template v-if="linkedIdentifiers.length">
+          <h2 id="identifiers" class="wikidata-item-page__section-heading">Identifiers</h2>
+          <WikidataStatementGroup
+            v-for="group in linkedIdentifiers"
+            :key="group.propertyId"
+            :group="group"
+            :skin="skin"
+            :lang="props.lang"
+            :mode="props.mode"
+          />
+        </template>
+      </template>
+    </div>
+
+    <!-- Below the main column, full width, as on Wikidata -->
+    <section v-if="view" class="wikidata-item-page__side">
       <h2 id="sitelinks" class="wikidata-item-page__section-heading">Sitelinks</h2>
       <WikidataSitelinks :sitelinks="view.sitelinks" :lang="props.lang" :skin="skin" />
-    </template>
+    </section>
   </article>
 </template>
 
@@ -208,9 +213,20 @@ const watched = ref(false)
   background-color: var(--background-color-base);
 }
 
-.wikidata-item-page[data-skin='desktop'] {
-  max-width: calc(984px + 2 * var(--spacing-100));
-  margin-inline: auto;
+/*
+ * Wikidata turns off Vector's limited width: the page starts at the left
+ * (24px page padding + 20px column gap) and the main column (terms,
+ * statements, identifiers) stops at 65em. Sitelinks go below it, full width.
+ */
+@media (min-width: 1000px) {
+  .wikidata-item-page[data-skin='desktop'] {
+    padding-inline: 44px;
+  }
+}
+
+.wikidata-item-page[data-skin='desktop'] .wikidata-item-page__main {
+  max-width: 65em;
+  margin-right: 2em;
 }
 
 /* ---- Header ---- */

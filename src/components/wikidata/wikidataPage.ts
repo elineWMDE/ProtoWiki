@@ -11,16 +11,40 @@ export function languageName(code: string, uiLang: string): string {
   }
 }
 
+/** Regional codes that Wikidata has terms for; other regions fall back to the base language. */
+const REGIONAL_CODES = new Set([
+  'de-at',
+  'de-ch',
+  'en-ca',
+  'en-gb',
+  'en-us',
+  'es-419',
+  'nl-be',
+  'pt-br',
+  'zh-cn',
+  'zh-hk',
+  'zh-mo',
+  'zh-my',
+  'zh-sg',
+  'zh-tw',
+])
+
+/** A browser language as Wikidata names it: `en-US` stays `en-us`, `de-DE` becomes `de`. */
+function wikidataLanguageCode(browserCode: string): string {
+  const code = browserCode.toLowerCase()
+  return REGIONAL_CODES.has(code) ? code : code.split('-')[0]
+}
+
 /**
  * The reader's languages, as Wikidata uses them for "In more languages":
  * the interface language first, then the browser's languages. At most four.
  */
 export function readerLanguages(uiLang: string): string[] {
   const fromBrowser =
-    typeof navigator === 'undefined' ? [] : navigator.languages.map((code) => code.toLowerCase())
+    typeof navigator === 'undefined' ? [] : navigator.languages.map(wikidataLanguageCode)
   const seen = new Set<string>()
   const result: string[] = []
-  for (const code of [uiLang, ...fromBrowser]) {
+  for (const code of [uiLang.toLowerCase(), ...fromBrowser]) {
     if (seen.has(code)) continue
     seen.add(code)
     result.push(code)

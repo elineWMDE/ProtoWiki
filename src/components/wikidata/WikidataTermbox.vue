@@ -261,14 +261,17 @@ const rows = computed(() => [...readerRows.value, ...(showAll.value ? allRows.va
 
 .wikidata-termbox__table {
   width: 100%;
+  padding-bottom: var(--spacing-100);
   border: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
 }
 
 .wikidata-termbox__table th {
-  padding: 2px 4px;
+  padding: 0 0.4em;
   font-weight: var(--font-weight-normal);
+  line-height: 26px;
   text-align: start;
   background-color: var(--background-color-interactive);
 }
@@ -286,7 +289,8 @@ const rows = computed(() => [...readerRows.value, ...(showAll.value ? allRows.va
 }
 
 .wikidata-termbox__table td {
-  padding: 10px 4px;
+  padding: 0.8em 0.4em 1px;
+  line-height: 1.36;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
@@ -295,6 +299,10 @@ const rows = computed(() => [...readerRows.value, ...(showAll.value ? allRows.va
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.wikidata-termbox__aliases li {
+  margin: 0;
 }
 
 .wikidata-termbox__all {
