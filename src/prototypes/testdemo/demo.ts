@@ -18,15 +18,23 @@ function today(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
+/** The hostname without a leading "www.". */
+function bareHost(host: string): string {
+  return host.replace(/^www\./i, '')
+}
+
 /**
- * What Citoid answers for a PDF it can't read (`pdf-support=true`): the
- * hostname as both title and website title, `source: ["pdf-mvp"]`.
+ * What Citoid answers for a PDF it can't read (`pdf-support=true`), as seen
+ * live on 15 December 2026: the hostname as website title, the hostname
+ * without "www." as title, `source: ["pdf-mvp"]`. For
+ * `https://www.irs.gov/…/fw4.pdf` that is title "irs.gov", website title
+ * "www.irs.gov".
  */
 function demoItem(): CitoidItem {
   const host = new URL(DEMO_LINK).hostname
   return {
     itemType: 'webpage',
-    title: host,
+    title: bareHost(host),
     websiteTitle: host,
     url: DEMO_LINK,
     accessDate: today(),
@@ -41,7 +49,8 @@ export async function citoidLookup(query: string, lookup: () => Promise<CitoidIt
 
 /**
  * A citation that still looks like Citoid's PDF result: title and website are
- * both just the link's hostname. Used to show the form's notice.
+ * both just the link's hostname (with or without "www."; Citoid drops it from
+ * the title). Used to show the form's notice.
  */
 export function looksLikePdfResult(citation: CitationValue | null): boolean {
   if (!citation) return false
@@ -54,7 +63,11 @@ export function looksLikePdfResult(citation: CitationValue | null): boolean {
   } catch {
     return false
   }
+  const isHost = (value: string) => {
+    const v = value.toLowerCase()
+    return v === host.toLowerCase() || v === bareHost(host).toLowerCase()
+  }
   const title = get('title')
   const website = get('website') || get('work')
-  return title === host && (!website || website === host)
+  return isHost(title) && (!website || isHost(website))
 }
