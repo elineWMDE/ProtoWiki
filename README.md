@@ -219,6 +219,54 @@ import ChromeWrapper from '@/components/chrome/ChromeWrapper.vue'
 </template>
 ```
 
+### Using Wikidata
+
+To show data from [Wikidata](https://www.wikidata.org) in a prototype, use `useWikidataItem`. It fetches an item and gives you its label, description, image and statements, ready to show, with the labels of the items it refers to in the language you ask for.
+
+```vue
+<script setup>
+import { useWikidataItem } from '@/composables/useWikidataItem'
+
+const { view, loading, error, source } = useWikidataItem('Q42', { lang: 'en' })
+</script>
+
+<template>
+  <p v-if="loading">Loading…</p>
+  <section v-else-if="view">
+    <h2>{{ view.label }}</h2>
+    <p>{{ view.description }}</p>
+    <dl>
+      <template v-for="statement in view.statements" :key="statement.propertyId">
+        <dt>{{ statement.propertyLabel }}</dt>
+        <dd v-for="value in statement.values">{{ value.text }}</dd>
+      </template>
+    </dl>
+  </section>
+</template>
+```
+
+The ID, language and mode can be refs, so the item reloads when they change. Pass `properties: ['P31', 'P569']` to show only some properties, in that order. For pickers, `searchWikidataItems(query)` finds items by label. Lower-level helpers (`fetchWikidataItem`, `fetchWikidataLabels`, `formatWikidataTime`, …) are in `src/utils/wikidata/`. The **`example-wikidata-item`** gallery route shows all of it in a Codex panel.
+
+**Offline samples.** Each request runs in one of three modes:
+
+- `auto` (default): ask Wikidata, and if it can't be reached or is rate limiting, use the offline sample for that item when there is one.
+- `live`: only Wikidata. Errors show as errors.
+- `mock`: only offline samples. Nothing goes over the network, except images from Commons.
+
+Add `?wikidata=mock` to a prototype's link to force the samples, for example for user tests, so every participant sees the same data. `source` tells you what you got: `live`, `cache` or `mock`. Samples live in `src/utils/wikidata/fixtures/`, one JSON file per item, and there's one for Q42 (Douglas Adams). To add one, run this in the browser console of a running prototype, then save the copied text as `src/utils/wikidata/fixtures/<ID>.json`:
+
+```js
+const { createWikidataFixture } = await import('/src/utils/wikidata/index.ts')
+copy(JSON.stringify(await createWikidataFixture('Q64', { langs: ['en', 'de'] }), null, 2))
+```
+
+**Limits.**
+
+- **Rate limits.** Since 2026, Wikimedia limits unauthenticated requests from a browser to 200 per minute, and asks for 3 or fewer at the same time ([Wikimedia APIs/Rate limits](https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits)). The limit is counted per client, so participants on one shared network may share it. The helpers keep to 3 requests at a time, cache answers for an hour (also across reloads, in `sessionStorage`), share identical requests, and on a 429 or 503 wait as long as `Retry-After` says (or 5 seconds, then 10) before trying twice more. One item costs 2 requests: the item and one batch of labels (up to 50 labels each).
+- **Read-only and anonymous.** The helpers only read. They never edit Wikidata and send no login.
+- **Simplified values.** Statements show the preferred values (or the normal ones if none is preferred), never deprecated ones. Qualifiers and references are in `view.item` but aren't formatted. Dates ignore the calendar model, and decades and centuries are written in English. External IDs are shown as text, without a link.
+- **Samples are trimmed.** The Q42 sample has 14 properties, without qualifiers or references, and labels in English and German. It's a copy from 15 December 2026, so it can differ from Wikidata today.
+
 ### Using other components
 
 There are other components that you can use within the prototyping system. Explore the `components` folder to discover them all.

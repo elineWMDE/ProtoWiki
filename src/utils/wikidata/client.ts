@@ -1,0 +1,405 @@
+import { wikimediaApiFetchHeaders } from '@/config'
+
+import { getWikidataFixture, listWikidataFixtures } from './mock'
+import {
+  WikidataApiError,
+  type WikidataItem,
+  type WikidataMode,
+  type WikidataRequestOptions,
+  type WikidataSearchResult,
+  type WikidataSource,
+} from './types'
+
+export const WIKIDATA_HOST = 'www.wikidata.org'
+const REST_BASE = `https://${WIKIDATA_HOST}/w/rest.php/wikibase/v1`
+const ACTION_BASE = `https://${WIKIDATA_HOST}/w/api.php`
+
+/** Responses are kept this long (memory and `sessionStorage`). */
+const CACHE_TTL_MS = 60 * 60 * 1000
+const STORAGE_PREFIX = 'protowiki-wikidata:'
+/** Wikimedia asks clients to keep to 3 concurrent requests or fewer. */
+const MAX_CONCURRENT = 3
+/** Retries after a 429 / 503, waiting `Retry-After` (or 5 s, doubling) each time. */
+const MAX_RETRIES = 2
+/** `wbgetentities` accepts at most 50 IDs per call for anonymous clients. */
+const LABEL_BATCH_SIZE = 50
+
+const ITEM_ID = /^Q[1-9]\d*$/
+const ENTITY_ID = /^[QPL][1-9]\d*$/
+
+// ---------------------------------------------------------------------------
+// Mode
+
+/** `?wikidata=mock|live|auto` in the page URL, if set. */
+function modeFromUrl(): WikidataMode | undefined {
+  if (typeof window === 'undefined') return undefined
+  const value = new URLSearchParams(window.location.search).get('wikidata')
+  return value === 'mock' || value === 'live' || value === 'auto' ? value : undefined
+}
+
+/**
+ * The mode a request runs in: the caller's option, else `?wikidata=` in the
+ * page URL, else `auto`. Leave `mode` unset in prototypes so a link can switch it.
+ */
+export function resolveWikidataMode(requested?: WikidataMode): WikidataMode {
+  return requested ?? modeFromUrl() ?? 'auto'
+}
+
+// ---------------------------------------------------------------------------
+// Cache
+
+interface CacheEntry {
+  at: number
+  data: unknown
+}
+
+const memoryCache = new Map<string, CacheEntry>()
+const inFlight = new Map<string, Promise<unknown>>()
+
+function readCache(key: string): unknown | undefined {
+  const now = Date.now()
+  const hit = memoryCache.get(key)
+  if (hit && now - hit.at < CACHE_TTL_MS) return hit.data
+  try {
+    const raw = sessionStorage.getItem(STORAGE_PREFIX + key)
+    if (!raw) return undefined
+    const stored = JSON.parse(raw) as CacheEntry
+    if (now - stored.at >= CACHE_TTL_MS) {
+      sessionStorage.removeItem(STORAGE_PREFIX + key)
+      return undefined
+    }
+    memoryCache.set(key, stored)
+    return stored.data
+  } catch {
+    return undefined
+  }
+}
+
+function writeCache(key: string, data: unknown): void {
+  const entry: CacheEntry = { at: Date.now(), data }
+  memoryCache.set(key, entry)
+  try {
+    sessionStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(entry))
+  } catch {
+    // Storage full or unavailable: the memory cache still works.
+  }
+}
+
+/** Forget every cached Wikidata response (memory and `sessionStorage`). */
+export function clearWikidataCache(): void {
+  memoryCache.clear()
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i)
+      if (key?.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Ignore unavailable storage.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fetching: concurrency limit, backoff, cache
+
+let active = 0
+const waiting: (() => void)[] = []
+
+async function withSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (active >= MAX_CONCURRENT) await new Promise<void>((resolve) => waiting.push(resolve))
+  active++
+  try {
+    return await task()
+  } finally {
+    active--
+    waiting.shift()?.()
+  }
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(new WikidataApiError('Request aborted', 'aborted'))
+      },
+      { once: true },
+    )
+  })
+}
+
+function retryDelayMs(response: Response, attempt: number): number {
+  const header = Number(response.headers.get('Retry-After'))
+  if (Number.isFinite(header) && header > 0) return header * 1000
+  return 5000 * 2 ** attempt
+}
+
+async function fetchJson(url: string, purpose: string, signal?: AbortSignal): Promise<unknown> {
+  for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw new WikidataApiError('Request aborted', 'aborted')
+    let response: Response
+    try {
+      response = await withSlot(() =>
+        fetch(url, { signal, headers: wikimediaApiFetchHeaders(purpose) }),
+      )
+    } catch (err) {
+      if (signal?.aborted) throw new WikidataApiError('Request aborted', 'aborted')
+      throw new WikidataApiError(err instanceof Error ? err.message : 'Network error', 'network')
+    }
+    if (response.ok) return response.json()
+    if ((response.status === 429 || response.status === 503) && attempt < MAX_RETRIES) {
+      await sleep(retryDelayMs(response, attempt), signal)
+      continue
+    }
+    if (response.status === 404) {
+      throw new WikidataApiError('Not found on Wikidata', 'not-found', 404)
+    }
+    if (response.status === 429) {
+      throw new WikidataApiError('Wikidata is rate limiting requests', 'rate-limited', 429)
+    }
+    throw new WikidataApiError(`Wikidata answered HTTP ${response.status}`, 'http', response.status)
+  }
+}
+
+/**
+ * GET a URL through the cache. Concurrent calls for the same URL share one request.
+ * Returns the data and whether it came from the cache.
+ */
+async function cachedGet<T>(
+  url: string,
+  purpose: string,
+  signal?: AbortSignal,
+): Promise<{ data: T; source: WikidataSource }> {
+  const cached = readCache(url)
+  if (cached !== undefined) return { data: cached as T, source: 'cache' }
+
+  let pending = inFlight.get(url)
+  if (!pending) {
+    // Shared requests don't take one caller's signal, so one caller aborting
+    // doesn't cancel the others.
+    pending = fetchJson(url, purpose).then((data) => {
+      writeCache(url, data)
+      return data
+    })
+    pending.finally(() => inFlight.delete(url)).catch(() => {})
+    inFlight.set(url, pending)
+  }
+
+  const data = await (signal ? raceAbort(pending, signal) : pending)
+  return { data: data as T, source: 'live' }
+}
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new WikidataApiError('Request aborted', 'aborted'))
+  return new Promise((resolve, reject) => {
+    signal.addEventListener(
+      'abort',
+      () => reject(new WikidataApiError('Request aborted', 'aborted')),
+      {
+        once: true,
+      },
+    )
+    promise.then(resolve, reject)
+  })
+}
+
+/** Errors that the offline sample may stand in for, in `auto` mode. */
+function canFallBack(err: unknown): boolean {
+  return (
+    err instanceof WikidataApiError &&
+    (err.kind === 'network' || err.kind === 'rate-limited' || err.kind === 'http')
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+
+export function isWikidataItemId(value: string): boolean {
+  return ITEM_ID.test(value.trim().toUpperCase())
+}
+
+/**
+ * One item from the Wikidata REST API (`GET /entities/items/{id}`): labels,
+ * descriptions, aliases, statements and sitelinks.
+ */
+export async function fetchWikidataItem(
+  id: string,
+  options: WikidataRequestOptions = {},
+): Promise<{ item: WikidataItem; source: WikidataSource }> {
+  const itemId = id.trim().toUpperCase()
+  if (!ITEM_ID.test(itemId)) {
+    throw new WikidataApiError(`"${id}" is not an item ID (like Q42)`, 'not-found')
+  }
+
+  const mode = resolveWikidataMode(options.mode)
+  const fixture = getWikidataFixture(itemId)
+
+  if (mode === 'mock') {
+    if (!fixture) {
+      throw new WikidataApiError(`No offline sample for ${itemId}`, 'no-mock')
+    }
+    return { item: fixture.entity, source: 'mock' }
+  }
+
+  try {
+    const { data, source } = await cachedGet<WikidataItem>(
+      `${REST_BASE}/entities/items/${itemId}`,
+      'wikidata-item',
+      options.signal,
+    )
+    return { item: data, source }
+  } catch (err) {
+    if (mode === 'auto' && fixture && canFallBack(err)) {
+      return { item: fixture.entity, source: 'mock' }
+    }
+    throw err
+  }
+}
+
+/**
+ * Labels for many entities (items, properties) in one language, with
+ * Wikidata's language fallback (so `de` falls back to `mul`, then `en`, …).
+ * Uses the Action API's `wbgetentities` in batches of 50. IDs without any
+ * label map to themselves.
+ */
+export async function fetchWikidataLabels(
+  ids: string[],
+  options: WikidataRequestOptions = {},
+): Promise<{ labels: Record<string, string>; source: WikidataSource }> {
+  const lang = options.lang ?? 'en'
+  const mode = resolveWikidataMode(options.mode)
+  const unique = [...new Set(ids.map((id) => id.trim().toUpperCase()))].filter((id) =>
+    ENTITY_ID.test(id),
+  )
+  const labels: Record<string, string> = {}
+  let source: WikidataSource = 'cache'
+
+  const fromFixtures = (wanted: string[]): string[] => {
+    const missing: string[] = []
+    for (const id of wanted) {
+      const label = mockLabel(id, lang)
+      if (label) labels[id] = label
+      else missing.push(id)
+    }
+    return missing
+  }
+
+  if (mode === 'mock') {
+    for (const id of fromFixtures(unique)) labels[id] = id
+    return { labels, source: 'mock' }
+  }
+
+  for (let i = 0; i < unique.length; i += LABEL_BATCH_SIZE) {
+    const batch = unique.slice(i, i + LABEL_BATCH_SIZE).sort()
+    const url = new URL(ACTION_BASE)
+    url.searchParams.set('action', 'wbgetentities')
+    url.searchParams.set('ids', batch.join('|'))
+    url.searchParams.set('props', 'labels')
+    url.searchParams.set('languages', lang)
+    url.searchParams.set('languagefallback', '1')
+    url.searchParams.set('format', 'json')
+    url.searchParams.set('formatversion', '2')
+    url.searchParams.set('origin', '*')
+    try {
+      const result = await cachedGet<{
+        entities?: Record<string, { labels?: Record<string, { value: string }> }>
+      }>(url.toString(), 'wikidata-labels', options.signal)
+      if (result.source === 'live') source = 'live'
+      for (const id of batch) {
+        labels[id] = result.data.entities?.[id]?.labels?.[lang]?.value ?? id
+      }
+    } catch (err) {
+      if (mode === 'auto' && canFallBack(err)) {
+        source = 'mock'
+        for (const id of fromFixtures(batch)) labels[id] = id
+        continue
+      }
+      throw err
+    }
+  }
+  return { labels, source }
+}
+
+function mockLabel(id: string, lang: string): string | undefined {
+  for (const fixture of listWikidataFixtures()) {
+    const label = fixture.labels[lang]?.[id] ?? fixture.labels.en?.[id]
+    if (label) return label
+  }
+  return undefined
+}
+
+/**
+ * Items whose label or alias matches `query` (Action API `wbsearchentities`),
+ * for pickers and typeahead. Debounce calls and pass an `AbortSignal`.
+ */
+export async function searchWikidataItems(
+  query: string,
+  options: WikidataRequestOptions & { limit?: number } = {},
+): Promise<{ results: WikidataSearchResult[]; source: WikidataSource }> {
+  const trimmed = query.trim()
+  if (!trimmed) return { results: [], source: 'cache' }
+  const lang = options.lang ?? 'en'
+  const limit = options.limit ?? 7
+  const mode = resolveWikidataMode(options.mode)
+
+  const searchFixtures = (): WikidataSearchResult[] => {
+    const needle = trimmed.toLowerCase()
+    return listWikidataFixtures()
+      .map((fixture) => ({
+        id: fixture.entity.id,
+        label:
+          fixture.labels[lang]?.[fixture.entity.id] ??
+          pickLanguage(fixture.entity.labels, lang) ??
+          fixture.entity.id,
+        description: pickLanguage(fixture.entity.descriptions, lang) ?? '',
+      }))
+      .filter(
+        (result) =>
+          result.label.toLowerCase().includes(needle) || result.id.toLowerCase() === needle,
+      )
+      .slice(0, limit)
+  }
+
+  if (mode === 'mock') return { results: searchFixtures(), source: 'mock' }
+
+  const url = new URL(ACTION_BASE)
+  url.searchParams.set('action', 'wbsearchentities')
+  url.searchParams.set('search', trimmed)
+  url.searchParams.set('language', lang)
+  url.searchParams.set('uselang', lang)
+  url.searchParams.set('type', 'item')
+  url.searchParams.set('limit', String(limit))
+  url.searchParams.set('format', 'json')
+  url.searchParams.set('formatversion', '2')
+  url.searchParams.set('origin', '*')
+
+  try {
+    const { data, source } = await cachedGet<{
+      search?: { id: string; label?: string; description?: string }[]
+    }>(url.toString(), 'wikidata-search', options.signal)
+    return {
+      results: (data.search ?? []).map((hit) => ({
+        id: hit.id,
+        label: hit.label ?? hit.id,
+        description: hit.description ?? '',
+      })),
+      source,
+    }
+  } catch (err) {
+    if (mode === 'auto' && canFallBack(err)) return { results: searchFixtures(), source: 'mock' }
+    throw err
+  }
+}
+
+/**
+ * A term in the wanted language, else the language-neutral `mul` term
+ * (Wikidata stores many names only there), else English, else any.
+ */
+export function pickLanguage(
+  terms: Record<string, string> | undefined,
+  lang: string,
+): string | undefined {
+  if (!terms) return undefined
+  return terms[lang] ?? terms.mul ?? terms.en ?? Object.values(terms)[0]
+}
