@@ -1,3 +1,4 @@
+import { freeWikidataCacheStorage } from './client'
 import type { WikidataItem, WikidataSnak, WikidataStatement, WikidataStatementValue } from './types'
 
 /**
@@ -16,6 +17,13 @@ export interface WikidataLocalEdits {
 
 const PREFIX = 'protowiki-wikidata-edits:'
 
+/**
+ * This page's copy of the edits (as JSON, so each read gets its own copy), by
+ * item ID. It is what pages show, so an edit never disappears because the
+ * browser's storage was full; storage only carries the edits over a reload.
+ */
+const memory = new Map<string, string>()
+
 function storage(): Storage | null {
   try {
     return typeof sessionStorage === 'undefined' ? null : sessionStorage
@@ -25,26 +33,54 @@ function storage(): Storage | null {
 }
 
 export function readWikidataLocalEdits(id: string): WikidataLocalEdits | null {
-  const raw = storage()?.getItem(PREFIX + id.toUpperCase())
+  const key = id.toUpperCase()
+  const raw = memory.get(key) ?? storage()?.getItem(PREFIX + key)
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as WikidataLocalEdits
-    return parsed?.item?.id ? parsed : null
+    if (!parsed?.item?.id) return null
+    memory.set(key, raw)
+    return parsed
   } catch {
     return null
   }
 }
 
-export function writeWikidataLocalEdits(id: string, edits: WikidataLocalEdits): void {
+/**
+ * Keep the edits for this page and, if the browser lets us, for reloads in
+ * this tab. When storage is full, cached Wikidata responses (which can be
+ * fetched again) make room first. Returns `false` when the edits will not
+ * survive a reload.
+ */
+export function writeWikidataLocalEdits(id: string, edits: WikidataLocalEdits): boolean {
+  const key = id.toUpperCase()
+  const json = JSON.stringify(edits)
+  memory.set(key, json)
+  const store = storage()
+  if (!store) return false
   try {
-    storage()?.setItem(PREFIX + id.toUpperCase(), JSON.stringify(edits))
+    store.setItem(PREFIX + key, json)
+    return true
   } catch {
-    // Storage full or blocked: the edit still shows until the page reloads.
+    // Most likely full: browsers allow a few MB per site.
+  }
+  freeWikidataCacheStorage()
+  try {
+    store.setItem(PREFIX + key, json)
+    return true
+  } catch {
+    console.warn(
+      `[ProtoWiki] Could not keep the local edits of ${key} in this tab's storage; ` +
+        'they show until the page reloads.',
+    )
+    return false
   }
 }
 
 /** Forget the local edits of one item, or of every item when no ID is given. */
 export function discardWikidataLocalEdits(id?: string): void {
+  if (id) memory.delete(id.toUpperCase())
+  else memory.clear()
   const store = storage()
   if (!store) return
   if (id) {

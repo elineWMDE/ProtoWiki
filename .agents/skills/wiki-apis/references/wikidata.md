@@ -40,7 +40,10 @@ non-Wikimedia origin on 15 December 2026).
   come last, in stored order.
 - **Identifier links.** An `external-id` value links through its property's
   formatter URL (P1630, with `$1` for the ID):
-  `?action=wbgetentities&ids=P214|P227&props=claims&origin=*`.
+  `?action=wbgetentities&ids=P214|P227&props=claims&origin=*`. That returns
+  every claim of each property, constraints included (about 1 MB per 50
+  properties), so keep only P1630 before caching it in browser storage,
+  which allows only a few MB per site.
 - **References** are snaks like qualifiers; their properties and item values
   need labels too.
 

@@ -489,6 +489,7 @@ async function publishMobile(next: WikidataStatement[], labels: Record<string, s
 .wikidata-statement-group--desktop .wikidata-statement__qualifier-values {
   min-width: 0;
   font-size: calc(1em / 0.9);
+  overflow-wrap: anywhere;
 }
 
 .wikidata-statement-group--desktop .wikidata-statement__references {
@@ -557,6 +558,7 @@ async function publishMobile(next: WikidataStatement[], labels: Record<string, s
 
 .wikidata-statement-group--mobile .wikidata-statement__qualifier-values {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* ---- Editing (desktop) ---- */
 

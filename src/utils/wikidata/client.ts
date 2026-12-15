@@ -89,6 +89,14 @@ function writeCache(key: string, data: unknown): void {
 /** Forget every cached Wikidata response (memory and `sessionStorage`). */
 export function clearWikidataCache(): void {
   memoryCache.clear()
+  freeWikidataCacheStorage()
+}
+
+/**
+ * Remove cached responses from `sessionStorage` only, keeping the memory
+ * cache, to make room in the browser's storage (a few MB per site).
+ */
+export function freeWikidataCacheStorage(): void {
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const key = sessionStorage.key(i)
@@ -165,26 +173,32 @@ async function fetchJson(url: string, purpose: string, signal?: AbortSignal): Pr
 
 /**
  * GET a URL through the cache. Concurrent calls for the same URL share one request.
- * Returns the data and whether it came from the cache.
+ * Returns the data and whether it came from the cache. With `keep`, only what it
+ * returns is cached (and returned): use it when a large response is read for
+ * a small part, so the cache doesn't fill the browser's storage.
  */
 async function cachedGet<T>(
   url: string,
   purpose: string,
   signal?: AbortSignal,
+  keep?: (data: unknown) => T,
 ): Promise<{ data: T; source: WikidataSource }> {
-  const cached = readCache(url)
+  // What `keep` returns is cached apart from the whole response.
+  const key = keep ? `${url}#${purpose}` : url
+  const cached = readCache(key)
   if (cached !== undefined) return { data: cached as T, source: 'cache' }
 
-  let pending = inFlight.get(url)
+  let pending = inFlight.get(key)
   if (!pending) {
     // Shared requests don't take one caller's signal, so one caller aborting
     // doesn't cancel the others.
-    pending = fetchJson(url, purpose).then((data) => {
-      writeCache(url, data)
+    pending = fetchJson(url, purpose).then((response) => {
+      const data = keep ? keep(response) : response
+      writeCache(key, data)
       return data
     })
-    pending.finally(() => inFlight.delete(url)).catch(() => {})
-    inFlight.set(url, pending)
+    pending.finally(() => inFlight.delete(key)).catch(() => {})
+    inFlight.set(key, pending)
   }
 
   const data = await (signal ? raceAbort(pending, signal) : pending)
@@ -522,7 +536,28 @@ export async function fetchWikidataFormatterUrls(
     url.searchParams.set('formatversion', '2')
     url.searchParams.set('origin', '*')
     try {
-      const { data } = await cachedGet<{
+      // A property's claims include all its constraints: about 1 MB per
+      // batch. Keep only the formatter URLs.
+      const { data } = await cachedGet<Record<string, string>>(
+        url.toString(),
+        'wikidata-formatter-urls',
+        options.signal,
+        formatterUrlsOf,
+      )
+      Object.assign(result, data)
+    } catch (err) {
+      if (mode === 'auto' && canFallBack(err)) return result
+      throw err
+    }
+  }
+  return result
+}
+
+/** `{ P214: 'https://viaf.org/viaf/$1' }` from a `wbgetentities` claims response. */
+function formatterUrlsOf(response: unknown): Record<string, string> {
+  const entities =
+    (
+      response as {
         entities?: Record<
           string,
           {
@@ -532,20 +567,17 @@ export async function fetchWikidataFormatterUrls(
             >
           }
         >
-      }>(url.toString(), 'wikidata-formatter-urls', options.signal)
-      for (const id of batch) {
-        const claims = data.entities?.[id]?.claims?.P1630 ?? []
-        const best =
-          claims.find((c) => c.rank === 'preferred') ?? claims.find((c) => c.rank === 'normal')
-        const value = best?.mainsnak.datavalue?.value
-        if (typeof value === 'string') result[id] = value
       }
-    } catch (err) {
-      if (mode === 'auto' && canFallBack(err)) return result
-      throw err
-    }
+    ).entities ?? {}
+  const urls: Record<string, string> = {}
+  for (const [id, entity] of Object.entries(entities)) {
+    const claims = entity.claims?.P1630 ?? []
+    const best =
+      claims.find((c) => c.rank === 'preferred') ?? claims.find((c) => c.rank === 'normal')
+    const value = best?.mainsnak.datavalue?.value
+    if (typeof value === 'string') urls[id] = value
   }
-  return result
+  return urls
 }
 
 const PROPERTY_ORDER_KEY = 'property-order'
