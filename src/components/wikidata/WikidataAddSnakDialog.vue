@@ -127,9 +127,12 @@ function add() {
 
 .wikidata-add-snak__body {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
   padding: 24px 12px;
+  /* Fill the screen, so suggestion menus open downwards with room to show. */
   overflow-y: auto;
 }
 
