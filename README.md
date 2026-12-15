@@ -245,7 +245,26 @@ const { view, loading, error, source } = useWikidataItem('Q42', { lang: 'en' })
 </template>
 ```
 
-The ID, language and mode can be refs, so the item reloads when they change. Pass `properties: ['P31', 'P569']` to show only some properties, in that order. For pickers, `searchWikidataItems(query)` finds items by label. Lower-level helpers (`fetchWikidataItem`, `fetchWikidataLabels`, `formatWikidataTime`, …) are in `src/utils/wikidata/`. The **`example-wikidata-item`** gallery route shows all of it in a Codex panel.
+The ID, language and mode can be refs, so the item reloads when they change. Pass `properties: ['P31', 'P569']` to show only some properties, in that order, and `allRanks: true` to get every value with its rank, qualifiers and number of references. For pickers, `searchWikidataItems(query)` finds items by label. Lower-level helpers (`fetchWikidataItem`, `fetchWikidataLabels`, `fetchWikidataReferences`, `formatWikidataTime`, …) are in `src/utils/wikidata/`.
+
+**A Wikidata item page.** To prototype on Wikidata itself, `WikidataItemPage` draws an item's page as Wikidata shows it: the title and tabs, the terms in several languages, statements with ranks, qualifiers and references (loaded when opened), identifiers and sitelinks. It follows the skin: Wikidata's desktop layout under Vector 2022, and its 2025 mobile layout under `?skin=mobile`. Put it in a `ChromeWrapper`, with `WikidataLogo` in the header:
+
+```vue
+<script setup>
+import ChromeWrapper from '@/components/chrome/ChromeWrapper.vue'
+import WikidataItemPage from '@/components/wikidata/WikidataItemPage.vue'
+import WikidataLogo from '@/components/wikidata/WikidataLogo.vue'
+</script>
+
+<template>
+  <ChromeWrapper :last-edited-notice="false">
+    <template #logo><WikidataLogo /></template>
+    <WikidataItemPage item="Q42" lang="en" />
+  </ChromeWrapper>
+</template>
+```
+
+Groups appear in the same order as on Wikidata: on desktop that is Wikidata's own property order ([MediaWiki:Wikibase-SortedProperties](https://www.wikidata.org/wiki/MediaWiki:Wikibase-SortedProperties)), on mobile the order the item stores them in. Identifiers link out the way Wikidata links them (from each property's formatter URL, P1630). To make the header search find Wikidata items instead of articles, give `provideChromeSearchHandlers` a `search` function and a `placeholder`. The **`example-wikidata-item`** gallery route does all of this: `?item=Q64` opens another item, `?uselang=de` shows German labels, and the search opens the item you pick.
 
 **Offline samples.** Each request runs in one of three modes:
 
@@ -262,10 +281,11 @@ copy(JSON.stringify(await createWikidataFixture('Q64', { langs: ['en', 'de'] }),
 
 **Limits.**
 
-- **Rate limits.** Since 2026, Wikimedia limits unauthenticated requests from a browser to 200 per minute, and asks for 3 or fewer at the same time ([Wikimedia APIs/Rate limits](https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits)). The limit is counted per client, so participants on one shared network may share it. The helpers keep to 3 requests at a time, cache answers for an hour (also across reloads, in `sessionStorage`), share identical requests, and on a 429 or 503 wait as long as `Retry-After` says (or 5 seconds, then 10) before trying twice more. One item costs 1 request plus 1 per 50 labels it needs: Douglas Adams (Q42) with a few properties takes 2, but all 309 properties of Berlin (Q64) took 11. Pass `properties` to show only what the prototype needs.
-- **Read-only and anonymous.** The helpers only read. They never edit Wikidata and send no login.
-- **Simplified values.** Statements show the preferred values (or the normal ones if none is preferred), never deprecated ones. Qualifiers and references are in `view.item` but aren't formatted. Dates ignore the calendar model, and decades and centuries are written in English. External IDs are shown as text, without a link.
-- **Samples are trimmed.** The Q42 sample has 14 properties, without qualifiers or references, and labels in English and German. It's a copy from 15 December 2026, so it can differ from Wikidata today.
+- **Rate limits.** Since 2026, Wikimedia limits unauthenticated requests from a browser to 200 per minute, and asks for 3 or fewer at the same time ([Wikimedia APIs/Rate limits](https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits)). The limit is counted per client, so participants on one shared network may share it. The helpers keep to 3 requests at a time, cache answers for an hour (also across reloads, in `sessionStorage`), share identical requests, and on a 429 or 503 wait as long as `Retry-After` says (or 5 seconds, then 10) before trying twice more. One item costs 1 request plus 1 per 50 labels it needs: Douglas Adams (Q42) with a few properties takes 2, but all 309 properties of Berlin (Q64) took 11. Pass `properties` to show only what the prototype needs. The item page also asks for the identifiers' formatter URLs (1 request per 50 identifier properties), the property order on desktop (1 request of about 480 KB, kept for an hour), and the labels in a statement's references when you open them.
+- **Read-only and anonymous.** The helpers only read. They never edit Wikidata and send no login. The item page has no edit links, as Wikidata shows to readers who aren't logged in, and its star doesn't watch anything.
+- **Simplified values.** By default, statements show the preferred values (or the normal ones if none is preferred), never deprecated ones. Dates ignore the calendar model, and decades and centuries are written in English. Coordinates are written out, without Wikidata's map. Outside the item page, external IDs are shown as text, without a link.
+- **English interface.** `lang` changes the labels and values, but the page's own words ("Statements", "In more languages", …) are in English.
+- **Samples are trimmed.** The Q42 sample has the first 32 statements and 12 identifiers of the real page, with qualifiers and up to 2 references each, terms in 10 languages, 12 sitelinks, and labels in English and German. It's a copy from 15 December 2026, so it can differ from Wikidata today.
 
 ### Using other components
 

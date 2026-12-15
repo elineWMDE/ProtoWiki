@@ -70,6 +70,11 @@ export interface WikidataFixture {
   entity: WikidataItem
   /** `labels[lang][id]` for properties, items and units used in the statements. */
   labels: Record<string, Record<string, string>>
+  /**
+   * The desktop item page's order for this sample's properties, so mock mode
+   * can sort like `fetchWikidataPropertyOrder()` does live.
+   */
+  propertyOrder?: string[]
   fetchedAt?: string
 }
 
@@ -82,6 +87,28 @@ export interface WikidataDisplayValue {
   itemId?: string
   /** For `commonsMedia` values: a thumbnail URL. */
   thumbnailUrl?: string
+  /** For `monolingualtext` values: the text's language. */
+  lang?: string
+  /** True for "unknown value" and "no value", which Wikidata shows in italics. */
+  special?: boolean
+}
+
+/** A property–value pair, such as a qualifier or one part of a reference. */
+export interface WikidataDisplaySnak {
+  propertyId: string
+  propertyLabel: string
+  dataType: string
+  value: WikidataDisplayValue
+}
+
+/** One statement's display-ready value, with what Wikidata shows around it. */
+export interface WikidataDisplayStatementValue extends WikidataDisplayValue {
+  statementId: string
+  rank: WikidataStatement['rank']
+  qualifiers: WikidataDisplaySnak[]
+  referenceCount: number
+  /** The raw statement, for references (see `fetchWikidataReferences`). */
+  statement: WikidataStatement
 }
 
 /** One property with its display-ready values, in the order Wikidata stores them. */
@@ -89,7 +116,7 @@ export interface WikidataDisplayStatement {
   propertyId: string
   propertyLabel: string
   dataType: string
-  values: WikidataDisplayValue[]
+  values: WikidataDisplayStatementValue[]
 }
 
 export interface WikidataItemView {
@@ -104,6 +131,8 @@ export interface WikidataItemView {
   sitelinks: Record<string, WikidataSitelink>
   source: WikidataSource
   item: WikidataItem
+  /** Labels of the item, its properties and the items its statements refer to. */
+  labels: Record<string, string>
 }
 
 export interface WikidataSearchResult {

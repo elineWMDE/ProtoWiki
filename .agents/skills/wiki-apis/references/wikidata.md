@@ -5,13 +5,13 @@ the Wikibase REST API for entities. All of it is CORS-enabled for anonymous
 browser `GET`s, including with an `Api-User-Agent` header (checked from a
 non-Wikimedia origin on 15 December 2026).
 
-| You want | Surface | Endpoint |
-| --- | --- | --- |
-| A whole item (labels, descriptions, aliases, statements, sitelinks) | Wikibase REST | `/w/rest.php/wikibase/v1/entities/items/{id}` |
-| Only some parts | Wikibase REST | `…/items/{id}?_fields=labels,descriptions` |
-| Labels of many items / properties in one language | Action | `?action=wbgetentities&ids=Q5\|P31&props=labels&languages=de&languagefallback=1&origin=*` (max 50 IDs) |
-| Find items by name | Action | `?action=wbsearchentities&search=berlin&language=de&type=item&origin=*` |
-| Complex queries | SPARQL | `https://query.wikidata.org/sparql?query=…&format=json` (slow; avoid in live prototypes) |
+| You want                                                            | Surface       | Endpoint                                                                                               |
+| ------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------ |
+| A whole item (labels, descriptions, aliases, statements, sitelinks) | Wikibase REST | `/w/rest.php/wikibase/v1/entities/items/{id}`                                                          |
+| Only some parts                                                     | Wikibase REST | `…/items/{id}?_fields=labels,descriptions`                                                             |
+| Labels of many items / properties in one language                   | Action        | `?action=wbgetentities&ids=Q5\|P31&props=labels&languages=de&languagefallback=1&origin=*` (max 50 IDs) |
+| Find items by name                                                  | Action        | `?action=wbsearchentities&search=berlin&language=de&type=item&origin=*`                                |
+| Complex queries                                                     | SPARQL        | `https://query.wikidata.org/sparql?query=…&format=json` (slow; avoid in live prototypes)               |
 
 ## Things that trip people up
 
@@ -30,6 +30,19 @@ non-Wikimedia origin on 15 December 2026).
   `quantity` is `{ amount: "+1.96", unit: "http://www.wikidata.org/entity/Q11573" }`
   (`unit: "1"` means no unit). `commonsMedia` is a file name on Commons.
 - **Errors.** A malformed ID gets HTTP 400 from the REST API, a missing one 404.
+- **Statement order.** The REST API (and `Special:EntityData`) returns
+  statements in the order the item stores them. The mobile item page shows
+  them in that order, split into statements and identifiers (`external-id`).
+  The desktop page sorts them by the list in
+  `MediaWiki:Wikibase-SortedProperties` (about 480 KB of wikitext; fetch it
+  with `?action=query&prop=revisions&rvprop=content&rvslots=main&titles=…`
+  and read the `P…` at the start of each list line). Unlisted properties
+  come last, in stored order.
+- **Identifier links.** An `external-id` value links through its property's
+  formatter URL (P1630, with `$1` for the ID):
+  `?action=wbgetentities&ids=P214|P227&props=claims&origin=*`.
+- **References** are snaks like qualifiers; their properties and item values
+  need labels too.
 
 ## Rate limits
 
@@ -42,6 +55,8 @@ Cache answers, and keep offline samples for anything shown in user tests.
 ## Inside ProtoWiki
 
 `src/utils/wikidata/` wraps all of the above (cache, concurrency limit,
-backoff, offline samples) and `src/composables/useWikidataItem.ts` gives a
-display-ready item. See the README's "Using Wikidata" section and the
-`example-wikidata-item` route.
+backoff, offline samples, property order, formatter URLs) and
+`src/composables/useWikidataItem.ts` gives a display-ready item.
+`src/components/wikidata/WikidataItemPage.vue` draws a realistic item page
+(desktop and mobile), and `WikidataLogo.vue` brands the header. See the
+README's "Using Wikidata" section and the `example-wikidata-item` route.

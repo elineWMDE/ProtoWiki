@@ -61,6 +61,7 @@ export function useWikidataItem(
     try {
       const result = await fetchWikidataItemView(itemId, {
         properties: options.properties,
+        allRanks: options.allRanks,
         lang: toValue(options.lang) ?? 'en',
         mode: toValue(options.mode),
         signal,

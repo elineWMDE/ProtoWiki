@@ -403,3 +403,124 @@ export function pickLanguage(
   if (!terms) return undefined
   return terms[lang] ?? terms.mul ?? terms.en ?? Object.values(terms)[0]
 }
+
+/**
+ * Formatter URLs (P1630, with `$1` for the value) of external-ID properties,
+ * so identifiers can link out as on Wikidata. Properties without one are left out.
+ */
+export async function fetchWikidataFormatterUrls(
+  propertyIds: string[],
+  options: WikidataRequestOptions = {},
+): Promise<Record<string, string>> {
+  const mode = resolveWikidataMode(options.mode)
+  const result: Record<string, string> = {}
+  if (mode === 'mock') return result
+  const unique = [...new Set(propertyIds)].filter((id) => /^P[1-9]\d*$/.test(id)).sort()
+  for (let i = 0; i < unique.length; i += LABEL_BATCH_SIZE) {
+    const batch = unique.slice(i, i + LABEL_BATCH_SIZE)
+    const url = new URL(ACTION_BASE)
+    url.searchParams.set('action', 'wbgetentities')
+    url.searchParams.set('ids', batch.join('|'))
+    url.searchParams.set('props', 'claims')
+    url.searchParams.set('format', 'json')
+    url.searchParams.set('formatversion', '2')
+    url.searchParams.set('origin', '*')
+    try {
+      const { data } = await cachedGet<{
+        entities?: Record<
+          string,
+          {
+            claims?: Record<
+              string,
+              { rank: string; mainsnak: { datavalue?: { value: unknown } } }[]
+            >
+          }
+        >
+      }>(url.toString(), 'wikidata-formatter-urls', options.signal)
+      for (const id of batch) {
+        const claims = data.entities?.[id]?.claims?.P1630 ?? []
+        const best =
+          claims.find((c) => c.rank === 'preferred') ?? claims.find((c) => c.rank === 'normal')
+        const value = best?.mainsnak.datavalue?.value
+        if (typeof value === 'string') result[id] = value
+      }
+    } catch (err) {
+      if (mode === 'auto' && canFallBack(err)) return result
+      throw err
+    }
+  }
+  return result
+}
+
+const PROPERTY_ORDER_KEY = 'property-order'
+
+/**
+ * The order Wikidata's item pages show properties in, from
+ * `MediaWiki:Wikibase-SortedProperties` (a long list of property IDs).
+ * Sort statements by it to match the real page; properties it doesn't list
+ * go last. Returns an empty list in mock mode or when the page can't be read.
+ */
+export async function fetchWikidataPropertyOrder(
+  options: WikidataRequestOptions = {},
+): Promise<string[]> {
+  const mode = resolveWikidataMode(options.mode)
+  if (mode === 'mock') return mockPropertyOrder()
+  const cached = readCache(PROPERTY_ORDER_KEY)
+  if (Array.isArray(cached)) return cached as string[]
+
+  const url = new URL(ACTION_BASE)
+  url.searchParams.set('action', 'query')
+  url.searchParams.set('prop', 'revisions')
+  url.searchParams.set('rvprop', 'content')
+  url.searchParams.set('rvslots', 'main')
+  url.searchParams.set('titles', 'MediaWiki:Wikibase-SortedProperties')
+  url.searchParams.set('format', 'json')
+  url.searchParams.set('formatversion', '2')
+  url.searchParams.set('origin', '*')
+  try {
+    const data = (await fetchJson(url.toString(), 'wikidata-property-order', options.signal)) as {
+      query?: { pages?: { revisions?: { slots?: { main?: { content?: string } } }[] }[] }
+    }
+    const text = data.query?.pages?.[0]?.revisions?.[0]?.slots?.main?.content ?? ''
+    const seen = new Set<string>()
+    const order: string[] = []
+    for (const match of text.matchAll(/^[*#]\s*(P[1-9]\d*)\b/gm)) {
+      if (!seen.has(match[1])) {
+        seen.add(match[1])
+        order.push(match[1])
+      }
+    }
+    writeCache(PROPERTY_ORDER_KEY, order)
+    return order
+  } catch (err) {
+    if (err instanceof WikidataApiError && err.kind === 'aborted') throw err
+    return mode === 'auto' ? mockPropertyOrder() : []
+  }
+}
+
+/** The page order that the offline samples carry for their own properties. */
+function mockPropertyOrder(): string[] {
+  const order = new Set<string>()
+  for (const fixture of listWikidataFixtures()) {
+    for (const id of fixture.propertyOrder ?? []) order.add(id)
+  }
+  return [...order]
+}
+
+/** Sort property IDs by Wikidata's item-page order (see `fetchWikidataPropertyOrder`). */
+export function sortWikidataProperties<T>(
+  items: T[],
+  propertyId: (item: T) => string,
+  order: string[],
+): T[] {
+  if (!order.length) return items
+  const position = new Map(order.map((id, index) => [id, index]))
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort(
+      (a, b) =>
+        (position.get(propertyId(a.item)) ?? Infinity) -
+          (position.get(propertyId(b.item)) ?? Infinity) || a.index - b.index,
+    )
+    .map(({ item }) => item)
+}

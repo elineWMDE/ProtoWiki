@@ -62,12 +62,14 @@ async function search(term: string): Promise<void> {
   const { signal } = controller
   loading.value = true
   try {
-    const found = await fetchTitleSearchResults(trimmed, {
-      signal,
-      lang: props.lang,
-      limit: props.limit,
-      clientTag: 'mobile-search',
-    })
+    const found = chromeSearchHandlers?.search
+      ? await chromeSearchHandlers.search(trimmed, { signal, limit: props.limit })
+      : await fetchTitleSearchResults(trimmed, {
+          signal,
+          lang: props.lang,
+          limit: props.limit,
+          clientTag: 'mobile-search',
+        })
     if (!signal.aborted) {
       results.value = found
       resultsQuery.value = trimmed
@@ -152,7 +154,7 @@ onBeforeUnmount(() => {
     data-skin="mobile"
     :data-theme="props.theme"
     role="dialog"
-    :aria-label="props.placeholder"
+    :aria-label="chromeSearchHandlers?.placeholder ?? props.placeholder"
     @keydown="onKeydown"
   >
     <div class="mobile-search__bar">
@@ -169,8 +171,8 @@ onBeforeUnmount(() => {
         <CdxTextInput
           v-model="query"
           input-type="search"
-          :placeholder="props.placeholder"
-          :aria-label="props.placeholder"
+          :placeholder="chromeSearchHandlers?.placeholder ?? props.placeholder"
+          :aria-label="chromeSearchHandlers?.placeholder ?? props.placeholder"
           clearable
           @input="onInput"
         />

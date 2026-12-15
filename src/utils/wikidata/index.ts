@@ -5,6 +5,9 @@
  */
 export {
   clearWikidataCache,
+  fetchWikidataFormatterUrls,
+  fetchWikidataPropertyOrder,
+  sortWikidataProperties,
   fetchWikidataItem,
   fetchWikidataLabels,
   isWikidataItemId,
@@ -18,8 +21,14 @@ export * from './types'
 export {
   buildWikidataItemView,
   commonsThumbnailUrl,
+  commonsFileUrl,
   createWikidataFixture,
   fetchWikidataItemView,
+  fetchWikidataReferences,
+  formatWikidataCoordinate,
+  formatWikidataSnak,
+  formatWikidataSnaks,
   formatWikidataTime,
+  type CreateWikidataFixtureOptions,
   type WikidataItemViewOptions,
 } from './view'

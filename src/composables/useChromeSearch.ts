@@ -2,16 +2,24 @@ import { inject, provide, type InjectionKey } from 'vue'
 import { useRoute } from 'vue-router'
 
 import type { SearchSubmitPayload } from '@/components/Search.vue'
+import type { TitleSearchResult } from '@/components/search/titleSearch'
 import { useWikiPageTitleQuery } from '@/composables/useWikiPageTitleQuery'
 import { useWikiPrototypeNavigation } from '@/composables/useWikiPrototypeNavigation'
-import {
-  ARTICLE_TEMPLATE_PATH,
-  VISUAL_EDITOR_TEMPLATE_PATH,
-} from '@/composables/webTemplatePaths'
+import { ARTICLE_TEMPLATE_PATH, VISUAL_EDITOR_TEMPLATE_PATH } from '@/composables/webTemplatePaths'
 
 export interface ChromeSearchHandlers {
   onSelect?: (title: string) => void
   onSubmit?: (payload: SearchSubmitPayload) => void
+  /** Placeholder for the header search (default "Search Wikipedia"). */
+  placeholder?: string
+  /**
+   * Where suggestions come from, instead of the wiki's title search — e.g. a
+   * sister project. A pick passes the result's `title` to `onSelect`.
+   */
+  search?: (
+    query: string,
+    options: { signal: AbortSignal; limit: number },
+  ) => Promise<TitleSearchResult[]>
 }
 
 const CHROME_SEARCH_HANDLERS: InjectionKey<ChromeSearchHandlers> = Symbol('protowiki-chrome-search')
