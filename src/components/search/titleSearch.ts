@@ -6,9 +6,14 @@ import { wikiHostFromLang, wikimediaApiFetchHeaders } from '@/config'
  * thumbnail, so a result row needs no follow-up request (`opensearch` has no images).
  */
 export interface TitleSearchResult {
+  /** What a pick passes to the search handlers (a page title, or another ID). */
   title: string
   description: string
   thumbnailSrc?: string
+  /** Text shown for the row when it differs from `title` (e.g. an item's label). */
+  label?: string
+  /** The row's link when it isn't a page on the wiki. */
+  href?: string
 }
 
 export interface TitleSearchOptions {

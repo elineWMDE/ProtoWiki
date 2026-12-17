@@ -8,6 +8,7 @@ import {
 
 import { wikimediaApiFetchHeaders, wikiHostFromLang } from '@/config'
 import type { Skin, Theme } from '@/theme'
+import type { TitleSearchResult } from '@/components/search/titleSearch'
 
 /** Payload for the `submit` event (Enter / search button without a row pick). */
 export interface SearchSubmitPayload {
@@ -34,6 +35,14 @@ interface Props {
    * Only applies when thumbnails are shown (`show-thumbnail`).
    */
   autoExpandWidth?: boolean
+  /**
+   * Suggestions from another source than the wiki's opensearch (see
+   * `ChromeSearchHandlers.search`). Picks then carry the result's `title`.
+   */
+  source?: (
+    query: string,
+    options: { signal: AbortSignal; limit: number },
+  ) => Promise<TitleSearchResult[]>
 }
 
 interface Emits {
@@ -54,6 +63,7 @@ const props = withDefaults(defineProps<Props>(), {
   theme: undefined,
   useButton: false,
   autoExpandWidth: false,
+  source: undefined,
 })
 
 const emit = defineEmits<Emits>()
@@ -116,6 +126,8 @@ interface PageMeta {
 }
 
 function resultTitle(result: SearchResult): string | undefined {
+  // A custom source shows labels but identifies results by `value` (its `title`).
+  if (props.source && result.value != null) return String(result.value)
   return result.label ?? (result.value != null ? String(result.value) : undefined)
 }
 
@@ -343,11 +355,21 @@ async function onInput(value: string) {
 
   isSearching.value = true
   try {
-    const items = await fetchOpenSearchSuggestions(trimmed, {
-      lang: lang.value,
-      limit: props.limit,
-      signal,
-    })
+    const items = props.source
+      ? (await props.source(trimmed, { signal, limit: props.limit })).map(
+          (result): SearchResult => ({
+            value: result.title,
+            label: result.label ?? result.title,
+            description: result.description || undefined,
+            url: '#',
+            thumbnail: result.thumbnailSrc ? { url: result.thumbnailSrc } : null,
+          }),
+        )
+      : await fetchOpenSearchSuggestions(trimmed, {
+          lang: lang.value,
+          limit: props.limit,
+          signal,
+        })
     if (lastQuery.value !== trimmed) return
     suggestions.value = items
     suggestionsQuery.value = trimmed

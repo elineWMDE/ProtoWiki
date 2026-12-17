@@ -219,6 +219,77 @@ import ChromeWrapper from '@/components/chrome/ChromeWrapper.vue'
 </template>
 ```
 
+### Using Wikidata
+
+To show data from [Wikidata](https://www.wikidata.org) in a prototype, use `useWikidataItem`. It fetches an item and gives you its label, description, image and statements, ready to show, with the labels of the items it refers to in the language you ask for.
+
+```vue
+<script setup>
+import { useWikidataItem } from '@/composables/useWikidataItem'
+
+const { view, loading, error, source } = useWikidataItem('Q42', { lang: 'en' })
+</script>
+
+<template>
+  <p v-if="loading">Loading…</p>
+  <section v-else-if="view">
+    <h2>{{ view.label }}</h2>
+    <p>{{ view.description }}</p>
+    <dl>
+      <template v-for="statement in view.statements" :key="statement.propertyId">
+        <dt>{{ statement.propertyLabel }}</dt>
+        <dd v-for="value in statement.values">{{ value.text }}</dd>
+      </template>
+    </dl>
+  </section>
+</template>
+```
+
+The ID, language and mode can be refs, so the item reloads when they change. Pass `properties: ['P31', 'P569']` to show only some properties, in that order, and `allRanks: true` to get every value with its rank, qualifiers and number of references. For pickers, `searchWikidataItems(query)` finds items by label. Lower-level helpers (`fetchWikidataItem`, `fetchWikidataLabels`, `fetchWikidataReferences`, `formatWikidataTime`, …) are in `src/utils/wikidata/`.
+
+**A Wikidata item page.** To prototype on Wikidata itself, `WikidataItemPage` draws an item's page as Wikidata shows it: the title and tabs, the terms in several languages, statements with ranks, qualifiers and references (loaded when opened), identifiers and sitelinks. It follows the skin: Wikidata's desktop layout under Vector 2022, and its 2025 mobile layout under `?skin=mobile`. Put it in a `ChromeWrapper`, with `WikidataLogo` in the header:
+
+```vue
+<script setup>
+import ChromeWrapper from '@/components/chrome/ChromeWrapper.vue'
+import WikidataItemPage from '@/components/wikidata/WikidataItemPage.vue'
+import WikidataLogo from '@/components/wikidata/WikidataLogo.vue'
+</script>
+
+<template>
+  <ChromeWrapper :last-edited-notice="false">
+    <template #logo><WikidataLogo /></template>
+    <WikidataItemPage item="Q42" lang="en" />
+  </ChromeWrapper>
+</template>
+```
+
+**Editing, locally.** The page has Wikidata's edit links: on desktop, "edit" for the terms and for each statement (value, rank, qualifiers), "add reference", "add value" and "add statement"; on mobile, "edit" on each property opens the "edit statements" screen, and the pencil edits the terms. Publishing never sends anything to Wikidata. Edits are kept in the browser tab (`sessionStorage`), so they survive reloads; a new tab starts again from Wikidata's data. Browsers allow only a few MB of storage per site, so when it is full, cached Wikidata answers make room for the edits; if there is still no room, edits show until the page reloads (the console says so), and "Discard local edits" in the "…" menu (desktop) undoes them. Pass `:editable="false"` for a read-only page. Elsewhere, `useWikidataItem(id, { localEdits: true })` gives you the same `saveEdit()` and `discardEdits()`.
+
+Groups appear in the same order as on Wikidata: on desktop that is Wikidata's own property order ([MediaWiki:Wikibase-SortedProperties](https://www.wikidata.org/wiki/MediaWiki:Wikibase-SortedProperties)), on mobile the order the item stores them in. Identifiers link out the way Wikidata links them (from each property's formatter URL, P1630). To make the header search find Wikidata items instead of articles, give `provideChromeSearchHandlers` a `search` function and a `placeholder`. The **`example-wikidata-item`** gallery route does all of this: `?item=Q64` opens another item, `?uselang=de` shows German labels, and the search opens the item you pick.
+
+**Offline samples.** Each request runs in one of three modes:
+
+- `auto` (default): ask Wikidata, and if it can't be reached or is rate limiting, use the offline sample for that item when there is one.
+- `live`: only Wikidata. Errors show as errors.
+- `mock`: only offline samples. Nothing goes over the network, except images from Commons.
+
+Add `?wikidata=mock` to a prototype's link to force the samples, for example for user tests, so every participant sees the same data. `source` tells you what you got: `live`, `cache` or `mock`. Samples live in `src/utils/wikidata/fixtures/`, one JSON file per item, and there's one for Q42 (Douglas Adams). To add one, run this in the browser console of a running prototype, then save the copied text as `src/utils/wikidata/fixtures/<ID>.json`:
+
+```js
+const { createWikidataFixture } = await import('/src/utils/wikidata/index.ts')
+copy(JSON.stringify(await createWikidataFixture('Q64', { langs: ['en', 'de'] }), null, 2))
+```
+
+**Limits.**
+
+- **Rate limits.** Since 2026, Wikimedia limits unauthenticated requests from a browser to 200 per minute, and asks for 3 or fewer at the same time ([Wikimedia APIs/Rate limits](https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits)). The limit is counted per client, so participants on one shared network may share it. The helpers keep to 3 requests at a time, cache answers for an hour (also across reloads, in `sessionStorage`), share identical requests, and on a 429 or 503 wait as long as `Retry-After` says (or 5 seconds, then 10) before trying twice more. One item costs 1 request plus 1 per 50 labels it needs: Douglas Adams (Q42) with a few properties takes 2, but all 309 properties of Berlin (Q64) took 11. Pass `properties` to show only what the prototype needs. The item page also asks for the identifiers' formatter URLs (1 request per 50 identifier properties), the property order on desktop (1 request of about 480 KB, kept for an hour), and the labels in a statement's references when you open them.
+- **Nothing reaches Wikidata.** The helpers only read and send no login; edits stay in the tab. The page shows edit links on every item, as for a logged-in user (Wikidata hides them from logged-out readers on protected items such as Q42 and Q64). Its star doesn't watch anything.
+- **Simplified editing.** Values are typed as text (dates like "11 March 1952", numbers, "52.52, 13.40" for coordinates) or picked from a search for items. You can't switch a value to "unknown value" or "no value", change a quantity's unit, edit or remove existing references (you can add new ones), or edit sitelinks. Search suggestions in sample mode only know the items and properties named in the sample. The mobile term editor is our own layout, not checked against Wikidata's.
+- **Simplified values.** By default, statements show the preferred values (or the normal ones if none is preferred), never deprecated ones. Dates ignore the calendar model, and decades and centuries are written in English. Coordinates are written out, without Wikidata's map. Outside the item page, external IDs are shown as text, without a link.
+- **English interface.** `lang` changes the labels and values, but the page's own words ("Statements", "In more languages", …) are in English.
+- **Samples are trimmed.** The Q42 sample has the first 32 statements and 12 identifiers of the real page, with qualifiers and up to 2 references each, terms in 10 languages, 12 sitelinks, and labels in English and German. It's a copy from 15 December 2026, so it can differ from Wikidata today.
+
 ### Using other components
 
 There are other components that you can use within the prototyping system. Explore the `components` folder to discover them all.

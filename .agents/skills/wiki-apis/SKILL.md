@@ -31,6 +31,7 @@ usually wins on shape and caching.
 | Typeahead search | Action | `?action=opensearch&search=…` |
 | Faceted query (categories, links, etc.) | Action | `?action=query&prop=…` |
 | Rendered wikitext | Action | `?action=parse` |
+| A Wikidata item, labels, item search | Wikibase REST + Action | see [`references/wikidata.md`](references/wikidata.md) |
 | Login, edit, watch | Action | `?action=login` / `edit` / `watch` |
 
 Detailed call shapes:
@@ -39,6 +40,8 @@ Detailed call shapes:
   Same wiki hosts also serve **MediaWiki Core REST** under `/w/rest.php/` (different
   routes and OpenAPI); see that page’s intro so you don’t confuse the two stacks.
 - [`references/action.md`](references/action.md)
+- [`references/wikidata.md`](references/wikidata.md) — Wikidata items,
+  labels, search, value shapes and rate limits.
 - [`references/schemas.md`](references/schemas.md) — pulling and storing
   the live API schemas (REST OpenAPI spec + Action API `paraminfo`) so
   agents and humans can look up endpoints offline.

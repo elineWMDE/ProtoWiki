@@ -24,7 +24,7 @@ defineEmits<{
     <li v-for="result in results" :key="result.title">
       <a
         class="title-search-results__item"
-        :href="resolveHref(result.title)"
+        :href="result.href ?? resolveHref(result.title)"
         @click="$emit('select', result.title, $event)"
       >
         <span class="title-search-results__thumb">
@@ -32,7 +32,7 @@ defineEmits<{
           <CdxIcon v-else :icon="cdxIconImage" size="small" />
         </span>
         <span class="title-search-results__text">
-          <span class="title-search-results__title">{{ result.title }}</span>
+          <span class="title-search-results__title">{{ result.label ?? result.title }}</span>
           <span v-if="result.description" class="title-search-results__description">
             {{ result.description }}
           </span>
